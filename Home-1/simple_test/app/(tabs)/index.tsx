@@ -169,7 +169,7 @@ const styles = StyleSheet.create({
     padding: 24,
     gap: 20,
     backgroundColor: '#ffffffa0',
-    shadowColor: '#000',
+    shadowColor: '#dbdbdb',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
     shadowRadius: 16,

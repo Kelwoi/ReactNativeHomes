@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
-  FlatList,
-  ListRenderItemInfo,
-  Platform,
-  StyleSheet,
-  View,
+    ActivityIndicator,
+    FlatList,
+    ListRenderItemInfo,
+    Platform,
+    StyleSheet,
+    View,
 } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -65,6 +65,7 @@ export default function HomeScreen() {
         })),
       );
     } catch (e) {
+      console.error(e);
       setError('Не вдалося завантажити завдання. Перевірте підключення.');
     } finally {
       setLoading(false);
