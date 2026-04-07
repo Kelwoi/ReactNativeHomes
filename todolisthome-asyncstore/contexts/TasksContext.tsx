@@ -1,50 +1,84 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, ReactNode, useContext, useEffect, useState } from 'react';
+import React, { ReactNode, useEffect, useState } from 'react';
+import { Provider } from 'react-redux';
+import { Platform } from 'react-native';
+import * as Notifications from 'expo-notifications';
 
-export type TodoItem = {
-  id: number;
-  todo: string;
-  completed: boolean;
-  userId: number;
-  time: string;
-};
-
-type TasksContextType = {
-  tasks: TodoItem[];
-  addTask: (todo: string) => void;
-  toggleTask: (id: number) => void;
-  deleteTask: (id: number) => void;
-  loading: boolean;
-};
-
-const TasksContext = createContext<TasksContextType | undefined>(undefined);
+import { store } from '@/store/store';
+import {
+  addTask as addTaskAction,
+  deleteTask as deleteTaskAction,
+  hydrateTasks,
+  markTaskCompleted,
+  setTaskNotificationId,
+  toggleTask as toggleTaskAction,
+} from '@/store/tasksSlice';
+import type { Task } from '@/store/tasksSlice';
+import { useAppDispatch, useAppSelector } from '@/store/hooks';
+import {
+  cancelTaskNotification,
+  configureNotificationHandling,
+  registerTaskNotificationCategory,
+  scheduleTaskNotification,
+} from '@/lib/notifications';
 
 const TASKS_STORAGE_KEY = '@tasks';
 
-export const TasksProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [tasks, setTasks] = useState<TodoItem[]>([]);
-  const [loading, setLoading] = useState(true);
+export type TodoItem = Task;
 
-  // Load tasks from AsyncStorage on mount
+type TasksApi = {
+  tasks: Task[];
+  addTask: (todo: string, deadline?: string | null) => void;
+  toggleTask: (id: number) => Promise<void>;
+  deleteTask: (id: number) => Promise<void>;
+  loading: boolean;
+};
+
+const buildTask = (todo: string, deadline?: string | null): Task => ({
+  id: Date.now(),
+  todo: todo.trim(),
+  completed: false,
+  userId: 1,
+  time: new Date().toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }),
+  deadline: deadline ?? null,
+  notificationId: null,
+});
+
+function TasksBootstrapper({ children }: { children: ReactNode }) {
+  const dispatch = useAppDispatch();
+  const tasks = useAppSelector((state) => state.tasks.tasks);
+  const hydrated = useAppSelector((state) => state.tasks.hydrated);
+  const [loadedFromStorage, setLoadedFromStorage] = useState(false);
+
   useEffect(() => {
     const loadTasks = async () => {
       try {
         const storedTasks = await AsyncStorage.getItem(TASKS_STORAGE_KEY);
         if (storedTasks) {
-          setTasks(JSON.parse(storedTasks));
+          dispatch(hydrateTasks(JSON.parse(storedTasks)));
+        } else {
+          dispatch(hydrateTasks([]));
         }
       } catch (error) {
         console.error('Error loading tasks:', error);
+        dispatch(hydrateTasks([]));
       } finally {
-        setLoading(false);
+        setLoadedFromStorage(true);
       }
     };
 
-    loadTasks();
-  }, []);
+    void loadTasks();
+  }, [dispatch]);
 
-  // Save tasks to AsyncStorage whenever tasks change
   useEffect(() => {
+    if (!loadedFromStorage || !hydrated) {
+      return;
+    }
+
     const saveTasks = async () => {
       try {
         await AsyncStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(tasks));
@@ -53,49 +87,137 @@ export const TasksProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       }
     };
 
-    if (!loading) {
-      saveTasks();
+    void saveTasks();
+  }, [tasks, hydrated, loadedFromStorage]);
+
+  useEffect(() => {
+    configureNotificationHandling();
+
+    if (Platform.OS === 'web') {
+      return;
     }
-  }, [tasks, loading]);
 
-  const addTask = (todo: string) => {
-    const newTask: TodoItem = {
-      id: Date.now(), // Simple ID generation
-      todo: todo.trim(),
-      completed: false,
-      userId: 1, // Default user ID
-      time: new Date().toLocaleTimeString('en-US', {
-        hour: 'numeric',
-        minute: '2-digit',
-        hour12: true,
-      }),
+    void registerTaskNotificationCategory();
+
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      const action = response.actionIdentifier;
+      const taskId = Number(response.notification.request.content.data?.taskId);
+
+      if (!Number.isFinite(taskId)) {
+        return;
+      }
+
+      const handleAction = async () => {
+        const currentTask = store.getState().tasks.tasks.find((task) => task.id === taskId);
+
+        if (action === 'complete') {
+          await cancelTaskNotification(currentTask?.notificationId);
+          store.dispatch(markTaskCompleted(taskId));
+          return;
+        }
+
+        if (action === 'delete') {
+          await cancelTaskNotification(currentTask?.notificationId);
+          store.dispatch(deleteTaskAction(taskId));
+        }
+      };
+
+      void handleAction();
+    });
+
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated || Platform.OS === 'web') {
+      return;
+    }
+
+    let cancelled = false;
+
+    const syncNotifications = async () => {
+      for (const task of tasks) {
+        const hasDeadline = Boolean(task.deadline);
+
+        if (task.completed || !hasDeadline) {
+          if (task.notificationId) {
+            await cancelTaskNotification(task.notificationId);
+            if (!cancelled) {
+              dispatch(
+                setTaskNotificationId({
+                  taskId: task.id,
+                  notificationId: null,
+                })
+              );
+            }
+          }
+          continue;
+        }
+
+        if (!task.notificationId) {
+          const notificationId = await scheduleTaskNotification(task);
+          if (notificationId && !cancelled) {
+            dispatch(
+              setTaskNotificationId({
+                taskId: task.id,
+                notificationId,
+              })
+            );
+          }
+        }
+      }
     };
-    setTasks(prev => [newTask, ...prev]);
-  };
 
-  const toggleTask = (id: number) => {
-    setTasks(prev =>
-      prev.map(task =>
-        task.id === id ? { ...task, completed: !task.completed } : task
-      )
-    );
-  };
+    void syncNotifications();
 
-  const deleteTask = (id: number) => {
-    setTasks(prev => prev.filter(task => task.id !== id));
-  };
+    return () => {
+      cancelled = true;
+    };
+  }, [tasks, hydrated, dispatch]);
 
+  return <>{children}</>;
+}
+
+export const TasksProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   return (
-    <TasksContext.Provider value={{ tasks, addTask, toggleTask, deleteTask, loading }}>
-      {children}
-    </TasksContext.Provider>
+    <Provider store={store}>
+      <TasksBootstrapper>{children}</TasksBootstrapper>
+    </Provider>
   );
 };
 
-export const useTasks = () => {
-  const context = useContext(TasksContext);
-  if (!context) {
-    throw new Error('useTasks must be used within a TasksProvider');
-  }
-  return context;
+export const useTasks = (): TasksApi => {
+  const dispatch = useAppDispatch();
+  const tasks = useAppSelector((state) => state.tasks.tasks);
+  const loading = useAppSelector((state) => !state.tasks.hydrated);
+
+  const addTask = (todo: string, deadline?: string | null) => {
+    dispatch(addTaskAction(buildTask(todo, deadline)));
+  };
+
+  const toggleTask = async (id: number) => {
+    const task = store.getState().tasks.tasks.find((item) => item.id === id);
+    if (task?.notificationId) {
+      await cancelTaskNotification(task.notificationId);
+    }
+
+    dispatch(toggleTaskAction(id));
+  };
+
+  const deleteTask = async (id: number) => {
+    const task = store.getState().tasks.tasks.find((item) => item.id === id);
+    if (task?.notificationId) {
+      await cancelTaskNotification(task.notificationId);
+    }
+
+    dispatch(deleteTaskAction(id));
+  };
+
+  return {
+    tasks,
+    addTask,
+    toggleTask,
+    deleteTask,
+    loading,
+  };
 };

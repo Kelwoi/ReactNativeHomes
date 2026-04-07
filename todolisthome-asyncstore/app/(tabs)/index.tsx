@@ -1,13 +1,13 @@
 import { useRouter } from 'expo-router';
 import React from 'react';
 import {
-    ActivityIndicator,
-    FlatList,
-    ListRenderItemInfo,
-    Platform,
-    StyleSheet,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  FlatList,
+  ListRenderItemInfo,
+  Platform,
+  StyleSheet,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -25,21 +25,37 @@ const formatHeaderDate = () => {
   return formatter.format(date);
 };
 
+const formatDeadline = (deadline: string | null) => {
+  if (!deadline) {
+    return 'Без дедлайну';
+  }
+
+  const date = new Date(deadline);
+  if (Number.isNaN(date.getTime())) {
+    return 'Невірний дедлайн';
+  }
+
+  return date.toLocaleString('uk-UA', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
 export default function HomeScreen() {
   const { tasks, toggleTask, deleteTask, loading } = useTasks();
   const router = useRouter();
 
   const renderTask = ({ item }: ListRenderItemInfo<TodoItem>) => (
-    <TouchableOpacity
-      style={styles.taskCard}
-      onPress={() => router.push(`/details?id=${item.id}`)}
-    >
+    <TouchableOpacity style={styles.taskCard} onPress={() => router.push(`/details?id=${item.id}`)}>
       <View style={styles.taskRow}>
         <TouchableOpacity
           style={[styles.statusDot, item.completed && styles.statusDotCompleted]}
           onPress={(e) => {
             e.stopPropagation();
-            toggleTask(item.id);
+            void toggleTask(item.id);
           }}
         />
         <View style={styles.taskTextContainer}>
@@ -50,6 +66,7 @@ export default function HomeScreen() {
           >
             {item.todo}
           </ThemedText>
+          <ThemedText style={styles.deadlineText}>{formatDeadline(item.deadline)}</ThemedText>
         </View>
         <View style={styles.taskActions}>
           <ThemedText style={styles.taskTime}>{item.time}</ThemedText>
@@ -57,7 +74,7 @@ export default function HomeScreen() {
             style={styles.deleteButton}
             onPress={(e) => {
               e.stopPropagation();
-              deleteTask(item.id);
+              void deleteTask(item.id);
             }}
           >
             <ThemedText style={styles.deleteText}>Видалити</ThemedText>
@@ -143,6 +160,11 @@ const styles = StyleSheet.create({
   taskTextContainer: {
     flex: 1,
   },
+  deadlineText: {
+    color: '#6B7280',
+    fontSize: 13,
+    marginTop: 4,
+  },
   taskTime: {
     color: '#6B7280',
     fontSize: 15,
@@ -164,11 +186,6 @@ const styles = StyleSheet.create({
   completedText: {
     textDecorationLine: 'line-through',
     color: '#6B7280',
-  },
-  errorText: {
-    color: '#B91C1C',
-    fontSize: 16,
-    marginTop: 24,
   },
   emptyText: {
     marginTop: 24,
